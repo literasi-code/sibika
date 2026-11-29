@@ -1,0 +1,103 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 214 33% 98%;
+    --foreground: 220 47% 13%;
+    --card: 0 0% 100%;
+    --card-foreground: 220 47% 13%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 220 47% 13%;
+    --primary: 218 55% 24%;          /* biru navy */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 204 94% 94%;        /* biru muda */
+    --secondary-foreground: 218 55% 24%;
+    --muted: 214 32% 94%;
+    --muted-foreground: 215 16% 42%;
+    --accent: 160 84% 39%;           /* hijau emerald */
+    --accent-foreground: 0 0% 100%;
+    --success: 160 84% 32%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 45%;
+    --warning-foreground: 0 0% 100%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 28% 87%;
+    --input: 214 28% 85%;
+    --ring: 199 89% 48%;
+    --radius: 0.65rem;
+    --sidebar: 220 55% 14%;
+    --sidebar-foreground: 210 40% 96%;
+    --sidebar-muted: 218 40% 22%;
+    /* palet kategorikal grafik (tervalidasi CVD): Pribadi, Sosial, Belajar, Karier */
+    --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600; --c-single: #1b3360;
+  }
+  .dark {
+    --background: 222 47% 7%;
+    --foreground: 210 40% 96%;
+    --card: 222 40% 11%;
+    --card-foreground: 210 40% 96%;
+    --popover: 222 40% 11%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 199 89% 60%;
+    --primary-foreground: 222 47% 9%;
+    --secondary: 218 40% 20%;
+    --secondary-foreground: 210 40% 96%;
+    --muted: 218 33% 17%;
+    --muted-foreground: 215 20% 68%;
+    --accent: 160 70% 42%;
+    --accent-foreground: 222 47% 7%;
+    --success: 160 70% 42%;
+    --success-foreground: 222 47% 7%;
+    --warning: 38 92% 55%;
+    --warning-foreground: 222 47% 7%;
+    --destructive: 0 70% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 218 30% 22%;
+    --input: 218 30% 24%;
+    --ring: 199 89% 60%;
+    --sidebar: 222 50% 9%;
+    --sidebar-foreground: 210 40% 96%;
+    --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05; --c-single: #338ced;
+  }
+  * { @apply border-border; }
+  body { @apply bg-background text-foreground antialiased; }
+}
+
+/* ---------- Dokumen siap cetak A4 ---------- */
+.doc-a4 {
+  width: 210mm;
+  min-height: 297mm;
+  padding: 20mm 20mm 20mm 25mm;
+  background: white;
+  color: #111;
+  font-family: "Times New Roman", Times, serif;
+  font-size: 12pt;
+  line-height: 1.5;
+  box-shadow: 0 2px 16px rgba(0,0,0,.12);
+  margin: 0 auto;
+}
+.doc-a4 h1 { font-size: 14pt; font-weight: bold; text-align: center; text-transform: uppercase; margin-bottom: 4pt; }
+.doc-a4 h2 { font-size: 12pt; font-weight: bold; margin: 12pt 0 4pt; }
+.doc-a4 p { margin: 0 0 6pt; text-align: justify; white-space: pre-wrap; }
+.doc-a4 table { width: 100%; border-collapse: collapse; margin: 6pt 0; font-size: 10.5pt; }
+.doc-a4 th, .doc-a4 td { border: 1px solid #333; padding: 3pt 5pt; vertical-align: top; text-align: left; }
+.doc-a4 th { background: #e8eef8; }
+.doc-a4 .kv td { border: none; padding: 1pt 4pt; }
+.doc-a4 .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 24pt; margin-top: 24pt; text-align: center; }
+.doc-a4 .page-break { break-before: page; }
+
+@media screen and (max-width: 900px) {
+  .doc-a4 { width: 100%; min-height: auto; padding: 16px; font-size: 11pt; }
+}
+
+@page { size: A4; margin: 0; }
+@media print {
+  body * { visibility: hidden; }
+  #print-root, #print-root * { visibility: visible; }
+  #print-root { position: absolute; left: 0; top: 0; width: 100%; }
+  .doc-a4 { box-shadow: none; margin: 0; width: 210mm; }
+  .no-print { display: none !important; }
+}
