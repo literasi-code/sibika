@@ -103,6 +103,7 @@ Di mode Supabase, RLS di basis data menegakkan aturan yang sama sekali lagi, seh
 | Lampiran | Bucket privat `dokumen-bk` dengan URL bertanda tangan. Batas 5 MB; tipe yang diizinkan PDF, JPG, PNG, DOCX, XLSX |
 | Retensi | Kasus selesai/dirujuk yang melewati masa retensi dapat dihapus (`purge_retention()` / Pengaturan) |
 | Penghapusan | Setiap penghapusan meminta konfirmasi |
+| Impor siswa dari berkas rekap kelas | Menu Data Siswa → Impor Excel menerima template SIBIKA atau berkas rekap kelas sekolah (kolom NO, NAMA SISWA, JK dan tulisan "KELAS : 7.2"). Dari berkas rekap hanya nama, L/P, dan kelas yang diambil; nilai diabaikan. Siswa baru mendapat NIS sementara (TMP-...) yang perlu dilengkapi; nama + kelas yang sudah ada dilewati. Berkas dibaca di peramban, tidak diunggah ke server. Data siswa asli jangan dimasukkan ke repositori atau seed |
 | Backup/restore | Ekspor/impor JSON oleh admin (mode demo). Di produksi, gunakan backup terjadwal Supabase |
 | Header keamanan | `next.config.mjs` (X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy) |
 

@@ -16,6 +16,7 @@ import { useConfirm } from "@/components/ui/confirm";
 import { ROLE_LABEL } from "@/lib/constants";
 import { setPassword } from "@/lib/data/local";
 import { downloadText } from "@/lib/export/exporters";
+import { parseGuru, parseSekolah, type Cell, type GuruRow } from "@/lib/import/guru";
 import { fmtTanggal, todayStr } from "@/lib/utils";
 
 export default function PengaturanPage() {
@@ -100,6 +101,7 @@ function UsersTab() {
   const confirm = useConfirm();
   const [edit, setEdit] = React.useState<Partial<Profile> | null>(null);
   const [pw, setPw] = React.useState<{ p: Profile; v: string } | null>(null);
+  const [importOpen, setImportOpen] = React.useState(false);
   const kelasList = [...new Set(db.students.map((s) => s.kelas))].sort();
   const saveUser = async () => {
     if (!edit) return;
@@ -115,7 +117,8 @@ function UsersTab() {
     if (p) setEdit(null);
   };
   return (
-    <Card><CardHeader className="flex-row items-center justify-between"><div><CardTitle className="text-base">Akun pengguna</CardTitle><CardDescription>Administrator mengelola akun dan peran. Akun dinonaktifkan, bukan dihapus, agar audit log tetap utuh.</CardDescription></div><Button size="sm" onClick={() => setEdit({ role: "guru_bk", aktif: true })}><Plus /> Tambah akun</Button></CardHeader>
+    <Card><CardHeader className="flex-row items-center justify-between"><div><CardTitle className="text-base">Akun pengguna</CardTitle><CardDescription>Administrator mengelola akun dan peran. Akun dinonaktifkan, bukan dihapus, agar audit log tetap utuh.</CardDescription></div><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => setImportOpen(true)}><Upload /> Impor data guru</Button><Button size="sm" onClick={() => setEdit({ role: "guru_bk", aktif: true })}><Plus /> Tambah akun</Button></div></CardHeader>
+      {importOpen && <ImportGuruDialog onClose={() => setImportOpen(false)} />}
       <CardContent><Table><THead><TR><TH>Nama</TH><TH>Email</TH><TH>Peran</TH><TH>Status</TH><TH /></TR></THead><TBody>{db.profiles.map((p) => (
         <TR key={p.id}><TD className="font-medium">{p.nama}</TD><TD className="text-xs">{p.email}</TD><TD>{ROLE_LABEL[p.role]}{p.kelas_binaan && ` ${p.kelas_binaan}`}</TD><TD><Badge variant={p.aktif ? "accent" : "muted"}>{p.aktif ? "aktif" : "nonaktif"}</Badge></TD>
           <TD className="text-right"><div className="flex justify-end">
@@ -178,5 +181,86 @@ function AuditTab() {
       {list.length === 0 ? <Empty text="Tidak ada entri." /> : <Table><THead><TR><TH>Waktu</TH><TH>Pengguna</TH><TH>Aksi</TH><TH>Objek</TH><TH>Ringkasan</TH></TR></THead><TBody>{list.map((l) => (
         <TR key={l.id}><TD className="whitespace-nowrap text-xs">{fmtTanggal(l.created_at)} {l.created_at.slice(11, 16)}</TD><TD className="text-xs">{l.user_nama}<span className="block text-muted-foreground">{ROLE_LABEL[l.role]}</span></TD><TD><Badge variant={l.aksi === "delete" ? "destructive" : l.aksi === "view" ? "muted" : "default"}>{l.aksi}</Badge></TD><TD className="text-xs">{l.tabel}</TD><TD className="text-xs">{l.ringkasan}</TD></TR>))}</TBody></Table>}
     </CardContent></Card>
+  );
+}
+
+function ImportGuruDialog({ onClose }: { onClose: () => void }) {
+  const { run, mode, toast, school, db } = useData();
+  const [rows, setRows] = React.useState<GuruRow[]>([]);
+  const [sekolah, setSekolah] = React.useState<Partial<School>>({});
+  const [domain, setDomain] = React.useState("sekolah.test");
+  const [busy, setBusy] = React.useState(false);
+  const [hasil, setHasil] = React.useState<string[] | null>(null);
+  const template = async () => {
+    const XLSX = await import("xlsx");
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+      ["Nama", "Peran", "NIP", "Kelas Binaan", "Email"],
+      ["Nama Kepala Sekolah (Contoh)", "Kepala Sekolah", "", "", ""],
+      ["Nama Guru BK (Contoh)", "Guru BK", "", "", ""],
+      ["Nama Wali Kelas (Contoh)", "Wali Kelas", "", "7.1", ""],
+    ]), "Guru");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+      ["Kolom", "Isi"], ["Nama Sekolah", ""], ["NPSN", ""], ["Jenjang", ""], ["Alamat", ""], ["Kota/Kabupaten", ""], ["Provinsi", ""],
+      ["Tahun Ajaran", school.tahun_ajaran_aktif], ["Semester", school.semester_aktif],
+    ]), "Sekolah");
+    XLSX.writeFile(wb, "template-data-guru.xlsx");
+  };
+  const onFile = async (file: File) => {
+    try {
+      const XLSX = await import("xlsx");
+      const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const grid = (n: string) => XLSX.utils.sheet_to_json<Cell[]>(wb.Sheets[n]!, { header: 1, raw: false, defval: null });
+      const gName = wb.SheetNames.find((n) => /guru|pegawai|akun/i.test(n)) ?? wb.SheetNames[0]!;
+      const sName = wb.SheetNames.find((n) => /sekolah/i.test(n));
+      setRows(parseGuru(grid(gName)));
+      setSekolah(sName ? parseSekolah(grid(sName)) : {});
+      setHasil(null);
+    } catch (e) { toast((e as Error).message, "error"); }
+  };
+  const valid = rows.filter((r) => r.role);
+  const doImport = async () => {
+    setBusy(true);
+    const res = run((r) => r.importGuru(rows, sekolah, { buatBaru: mode === "demo", domainEmail: domain.trim() || "sekolah.test" }));
+    if (!res) return setBusy(false);
+    const pesan: string[] = [];
+    if (mode === "demo") for (const p of res.dibuat) await setPassword(p.email, "sibika123");
+    let diundang = 0;
+    for (const g of res.perluDibuat) {
+      const r = await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nama: g.nama, email: g.email, role: g.role, nip: g.nip, kelas_binaan: g.kelas_binaan || null }) });
+      if (r.ok) diundang++; else res.errors.push(`${g.nama}: ${((await r.json()) as { error?: string }).error ?? "gagal membuat akun"}`);
+    }
+    pesan.push(`${res.dibuat.length + diundang} akun baru, ${res.diperbarui} akun diperbarui.`);
+    if (res.dibuat.length) pesan.push(`Akun baru (kata sandi awal sibika123): ${res.dibuat.map((p) => `${p.nama} → ${p.email}`).join("; ")}`);
+    if (diundang) pesan.push(`${diundang} undangan dikirim ke email guru. Muat ulang halaman untuk melihat akunnya.`);
+    if (res.sekolah) pesan.push("Profil sekolah diperbarui.");
+    if (res.dilewati.length) pesan.push(`Dilewati (peran tidak dikenal SIBIKA): ${res.dilewati.join(", ")}`);
+    if (res.errors.length) pesan.push(`Gagal: ${res.errors.join("; ")}`);
+    setHasil(pesan);
+    setBusy(false);
+  };
+  const kelasSiswa = new Set(db.students.map((s) => s.kelas));
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent title="Impor data guru dan sekolah" description="Lembar Guru: Nama, Peran (Kepala Sekolah / Guru BK / Wali Kelas / Admin), NIP, Kelas Binaan, Email. Lembar Sekolah (opsional): Nama Sekolah, Alamat, Kota/Kabupaten, Provinsi, dll. Akun yang sudah ada (email atau nama + peran sama) diperbarui." wide>
+        <div className="space-y-3">
+          {!hasil && <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={template}><Download /> Unduh template</Button>
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"><Upload className="h-4 w-4" /> Pilih berkas .xlsx
+              <input type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} /></label>
+          </div>}
+          {rows.length > 0 && !hasil && <>
+            {mode === "demo" && rows.some((r) => r.role && !r.email) && <Field label="Domain email sementara" hint="Untuk baris tanpa email, dibuat email nama.depan@domain ini sebagai nama pengguna masuk (mode demo). Ganti dengan email asli sebelum memakai Supabase."><Input value={domain} onChange={(e) => setDomain(e.target.value)} /></Field>}
+            <div className="max-h-[45vh] overflow-y-auto"><Table><THead><TR><TH>Nama</TH><TH>Peran</TH><TH>Kelas binaan</TH><TH>NIP</TH><TH>Email</TH></TR></THead><TBody>{rows.map((r) => (
+              <TR key={r.baris} className={r.role ? "" : "opacity-50"}><TD className="font-medium">{r.nama}</TD><TD>{r.role ? ROLE_LABEL[r.role] : <span className="text-xs">dilewati ({r.peran || "-"})</span>}</TD>
+                <TD>{r.kelas_binaan}{r.role === "wali_kelas" && r.kelas_binaan && !kelasSiswa.has(r.kelas_binaan) && <Badge variant="warning" className="ml-1">belum ada siswa</Badge>}</TD>
+                <TD className="text-xs">{r.nip || "-"}</TD><TD className="text-xs">{r.email || (r.role ? (mode === "demo" ? "dibuat otomatis" : <span className="text-destructive">wajib</span>) : "")}</TD></TR>))}</TBody></Table></div>
+            {Object.keys(sekolah).length > 0 && <p className="text-xs text-muted-foreground">Profil sekolah yang akan diperbarui: {Object.entries(sekolah).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(" · ")}</p>}
+          </>}
+          {hasil && <ul className="list-disc space-y-1 rounded-md border p-3 pl-6 text-sm">{hasil.map((h) => <li key={h}>{h}</li>)}</ul>}
+        </div>
+        <DialogFooter><Button variant="outline" onClick={onClose}>{hasil ? "Selesai" : "Batal"}</Button>{!hasil && (valid.length > 0 || Object.keys(sekolah).length > 0) && <Button disabled={busy} onClick={doImport}>Impor {valid.length} akun</Button>}</DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

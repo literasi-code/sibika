@@ -10,6 +10,8 @@ import { generateProgram, type ProgramParams } from "../engine/program";
 import { generateReport, type ReportParams } from "../engine/report";
 import { JENIS_PROGRAM, JENIS_RPL } from "../constants";
 import { nowIso, todayStr, uid } from "../utils";
+import { cariSiswa, normNama, NIS_SEMENTARA, type SiswaRekap } from "../import/rekap-siswa";
+import { emailSementara, type GuruRow } from "../import/guru";
 
 /** Penerima perubahan: state React (mode demo) dan/atau basis data jarak jauh (Supabase). */
 export interface Sink {
@@ -123,6 +125,45 @@ export class Repo {
     });
     this.audit("import", "students", null, `Impor ${ok} data siswa dari Excel`);
     return { ok, errors };
+  }
+
+  /**
+   * Impor daftar siswa (nama, L/P, kelas) dari berkas rekap sekolah. Berkas
+   * rekap tidak memuat NIS, jadi siswa baru diberi NIS sementara (awalan TMP-)
+   * yang perlu dilengkapi. Siswa dengan nama + kelas yang sama dilewati,
+   * sehingga berkas yang sama aman diimpor ulang.
+   */
+  importRekapSiswa(files: { berkas: string; kelas: string; siswa: SiswaRekap[] }[]): { baru: number; sudahAda: number; errors: string[] } {
+    this.require("students.manage");
+    const res = { baru: 0, sudahAda: 0, errors: [] as string[] };
+    const logs = this.db.audit_logs;
+    for (const f of files) {
+      const kelas = f.kelas.trim();
+      if (!kelas) { res.errors.push(`${f.berkas}: kelas wajib diisi.`); continue; }
+      for (const r of f.siswa) {
+        try {
+          const nama = r.nama.replace(/\s+/g, " ").trim();
+          if (cariSiswa(this.db.students, nama, kelas)) { res.sudahAda++; continue; }
+          this.saveStudent({ nis: this.nextTempNis(kelas), nama, kelas, jenis_kelamin: r.jk ?? "L", tahun_ajaran: this.school.tahun_ajaran_aktif });
+          res.baru++;
+        } catch (e) {
+          res.errors.push(`${f.berkas} baris ${r.baris} (${r.nama}): ${(e as Error).message}`);
+        }
+      }
+    }
+    // satu entri audit ringkas, bukan satu per siswa
+    this.set("audit_logs", logs);
+    this.audit("import", "students", null, `Impor ${res.baru} siswa dari ${files.length} berkas rekap kelas`);
+    return res;
+  }
+
+  private nextTempNis(kelas: string): string {
+    const k = kelas.replace(/[^0-9A-Za-z]/g, "").slice(0, 6);
+    const used = new Set(this.db.students.map((x) => x.nis));
+    for (let i = 1; ; i++) {
+      const nis = `${NIS_SEMENTARA}${k}-${String(i).padStart(3, "0")}`;
+      if (!used.has(nis)) return nis;
+    }
   }
 
   deleteStudent(id: string) {
@@ -582,6 +623,52 @@ export class Repo {
     this.put("profiles", row);
     this.audit(prev ? "update" : "create", "profiles", row.id, `${prev ? "Mengubah" : "Membuat"} akun ${row.email} (${row.role})`);
     return row;
+  }
+
+  /**
+   * Impor akun guru (kepala sekolah, guru BK, wali kelas, admin) dan profil
+   * sekolah. Akun dicocokkan lewat email atau nama + peran; yang cocok
+   * diperbarui. `buatBaru=false` dipakai mode Supabase, di mana akun baru
+   * dibuat lewat undangan email di server (lihat app/api/admin/users).
+   */
+  importGuru(rows: GuruRow[], sekolah: Partial<School>, opts: { buatBaru: boolean; domainEmail?: string }) {
+    const res = { dibuat: [] as Profile[], diperbarui: 0, dilewati: [] as string[], perluDibuat: [] as GuruRow[], errors: [] as string[], sekolah: false };
+    const logs = this.db.audit_logs;
+    if (rows.length) this.require("users.manage");
+    const used = new Set(this.db.profiles.map((p) => p.email.toLowerCase()));
+    for (const r of rows) {
+      try {
+        if (!r.role) { res.dilewati.push(`${r.nama} (${r.peran || "tanpa peran"})`); continue; }
+        if (r.role === "wali_kelas" && !r.kelas_binaan) throw new ValidationError("wali kelas wajib memiliki kelas binaan.");
+        const prev = (r.email && this.db.profiles.find((p) => p.email.toLowerCase() === r.email))
+          || this.db.profiles.find((p) => p.role === r.role && normNama(p.nama) === normNama(r.nama));
+        const data = { nama: r.nama, role: r.role, nip: r.nip, kelas_binaan: r.role === "wali_kelas" ? r.kelas_binaan : null };
+        if (prev) {
+          this.saveProfile({ ...prev, ...data, aktif: true });
+          res.diperbarui++;
+        } else if (!opts.buatBaru) {
+          if (!r.email) throw new ValidationError("email wajib diisi untuk membuat akun baru.");
+          res.perluDibuat.push(r);
+        } else {
+          const email = r.email || emailSementara(r.nama, used, opts.domainEmail);
+          res.dibuat.push(this.saveProfile({ ...data, email }));
+        }
+        if (r.role === "kepala_sekolah") sekolah = { kepala_sekolah: r.nama, ...(r.nip ? { nip_kepala: r.nip } : {}), ...sekolah };
+        if (r.role === "wali_kelas") {
+          for (const st of this.db.students.filter((x) => x.kelas === r.kelas_binaan && x.wali_kelas !== r.nama)) this.put("students", { ...st, wali_kelas: r.nama });
+        }
+      } catch (e) {
+        res.errors.push(`Baris ${r.baris} (${r.nama}): ${(e as Error).message}`);
+      }
+    }
+    this.set("audit_logs", logs);
+    const ubah = Object.fromEntries(Object.entries(sekolah).filter(([, v]) => v !== undefined && v !== ""));
+    if (Object.keys(ubah).length) {
+      this.saveSchool({ ...this.school, ...ubah });
+      res.sekolah = true;
+    }
+    this.audit("import", "profiles", null, `Impor data guru: ${res.dibuat.length} akun baru, ${res.diperbarui} diperbarui${res.sekolah ? ", profil sekolah diperbarui" : ""}`);
+    return res;
   }
 
   deleteProfile(id: string) {

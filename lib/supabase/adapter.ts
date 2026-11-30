@@ -19,10 +19,23 @@ export async function loadRemoteDB(sb: SupabaseClient): Promise<DB> {
   const out = {} as DB;
   await Promise.all(
     TABLES.map(async (t) => {
-      const q = sb.from(READ_FROM[t] ?? t).select("*").limit(5000);
-      const { data, error } = t === "audit_logs" ? await q.order("created_at", { ascending: false }).limit(500) : await q;
-      if (error && error.code !== "42501") console.warn(`Gagal memuat ${t}:`, error.message);
-      (out as unknown as Record<string, unknown[]>)[t] = data ?? [];
+      const src = READ_FROM[t] ?? t;
+      let rows: unknown[] = [];
+      if (t === "audit_logs") {
+        const { data, error } = await sb.from(src).select("*").order("created_at", { ascending: false }).limit(500);
+        if (error && error.code !== "42501") console.warn(`Gagal memuat ${t}:`, error.message);
+        rows = data ?? [];
+      } else {
+        // PostgREST membatasi baris per permintaan (default 1000): ambil per halaman.
+        const PAGE = 1000;
+        for (let from = 0; from < 50_000; from += PAGE) {
+          const { data, error } = await sb.from(src).select("*").order("id").range(from, from + PAGE - 1);
+          if (error) { if (error.code !== "42501") console.warn(`Gagal memuat ${t}:`, error.message); break; }
+          rows = rows.concat(data ?? []);
+          if (!data || data.length < PAGE) break;
+        }
+      }
+      (out as unknown as Record<string, unknown[]>)[t] = rows;
     }),
   );
   // Admin dan kepala sekolah tidak memiliki akses baris kasus (RLS). Untuk
