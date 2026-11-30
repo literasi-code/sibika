@@ -123,19 +123,17 @@ Di mode Supabase, RLS di basis data menegakkan aturan yang sama sekali lagi, seh
 
 ## 4. Menyiapkan Supabase (produksi)
 
-1. Buat proyek di Supabase.
+1. Buat proyek di Supabase (region terdekat, misalnya Singapore). Simpan kata sandi database.
 2. **SQL Editor** → jalankan `supabase/migrations/001_schema.sql`.
-3. Atur kunci enkripsi. Simpan nilainya di pengelola rahasia, karena **kehilangan kunci berarti data terenkripsi tidak dapat dibaca**:
+3. **Authentication → Users → Add user → Create new user**: buat akun administrator (email + kata sandi, centang *Auto Confirm User*).
+4. **SQL Editor** → jalankan `supabase/setup-sekolah.sql` setelah mengganti `GANTI_EMAIL_ADMIN` dan `GANTI_NAMA_SEKOLAH`. Skrip ini membuat kunci enkripsi, profil sekolah, dan profil admin. Aman dijalankan ulang.
+   Kunci enkripsi tersimpan di `private.app_secrets`. Salin nilainya ke tempat aman, karena **kehilangan kunci berarti data terenkripsi tidak dapat dibaca**:
    ```sql
-   insert into private.app_secrets (name, value)
-   values ('enc_key', encode(gen_random_bytes(32), 'hex'));
+   select value from private.app_secrets where name = 'enc_key';
    ```
-   Disarankan: simpan kunci di **Supabase Vault**, lalu ubah `private.enc_key()` agar membaca `vault.decrypted_secrets`.
-4. Data awal:
-   - Untuk **pengembangan**, jalankan `supabase/seed.sql`. Berkas ini membuat akun demo di `auth.users` dan data fiktif; jangan dijalankan di produksi.
-   - Untuk **produksi**, buat satu baris `schools` dan akun admin pertama, lalu undang pengguna lain dari **Pengaturan → Akun pengguna**.
-5. **Authentication → Providers → Email**: nonaktifkan pendaftaran publik (*Allow new users to sign up*), karena akun dibuat oleh admin.
-6. Isi `.env.local` (atau variabel lingkungan Vercel):
+   Disarankan: pindahkan kunci ke **Supabase Vault**, lalu ubah `private.enc_key()` agar membaca `vault.decrypted_secrets`.
+5. **Authentication → Sign In / Providers → Email**: nonaktifkan *Allow new users to sign up*, karena akun dibuat oleh admin. Di **Authentication → URL Configuration**, isi *Site URL* dengan alamat aplikasi.
+6. Isi variabel lingkungan Vercel (atau `.env.local`), lalu deploy ulang:
    ```
    NEXT_PUBLIC_DATA_MODE=supabase
    NEXT_PUBLIC_SUPABASE_URL=...
@@ -143,6 +141,11 @@ Di mode Supabase, RLS di basis data menegakkan aturan yang sama sekali lagi, seh
    SUPABASE_SERVICE_ROLE_KEY=...      # hanya server
    ANTHROPIC_API_KEY=...              # opsional
    ```
+7. Masuk sebagai admin, lalu isi data dari aplikasi:
+   - **Data Siswa → Impor Excel** (template SIBIKA atau berkas rekap kelas);
+   - **Pengaturan → Akun pengguna → Impor data guru**. Baris tanpa email mendapat email masuk `nama.depan@<domain>`. Akun langsung aktif dengan **kata sandi sementara** yang ditampilkan sekali (dapat diunduh .xlsx). Tidak ada email undangan yang dikirim, jadi tidak bergantung pada batas email Supabase. Pengguna mengganti kata sandinya lewat menu nama → **Ganti kata sandi**. Admin dapat mengatur ulang kata sandi dari daftar akun.
+
+`supabase/seed.sql` hanya untuk pengembangan (akun demo dan data fiktif); jangan dijalankan di produksi.
 
 ### Menguji skema tanpa Supabase
 

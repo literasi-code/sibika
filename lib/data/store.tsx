@@ -3,7 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import type { DB, Profile, School } from "./types";
 import { Repo, type Sink } from "./repo";
 import { buildSeed, DEMO_PASSWORD } from "./seed";
-import { clearLocalDB, ensureCreds, loadLocalDB, loadSession, saveLocalDB, saveSession, verifyPassword } from "./local";
+import { clearLocalDB, ensureCreds, loadLocalDB, loadSession, saveLocalDB, saveSession, setPassword, verifyPassword } from "./local";
 import { DATA_MODE } from "../config";
 import { maskStudent, visibleCases, visibleFollowUps, visibleStudents } from "../auth/permissions";
 
@@ -20,6 +20,10 @@ interface Ctx {
   login: (email: string, password: string) => Promise<string | null>;
   logout: (reason?: string) => void;
   resetDemo: () => void;
+  /** Mode Supabase: muat ulang seluruh data dari server (misalnya setelah membuat akun). */
+  reload: () => Promise<void>;
+  /** Mengganti kata sandi pengguna yang sedang masuk. Mengembalikan pesan galat atau null. */
+  changePassword: (lama: string, baru: string) => Promise<string | null>;
   toast: (text: string, kind?: ToastKind) => void;
   toasts: Toast[];
   dismiss: (id: number) => void;
@@ -155,6 +159,35 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return null;
   }, [commit]);
 
+  const reload = useCallback(async () => {
+    if (DATA_MODE !== "supabase") return;
+    const { supabaseBrowser } = await import("../supabase/client");
+    const { loadRemoteDB } = await import("../supabase/adapter");
+    commit(await loadRemoteDB(supabaseBrowser()));
+  }, [commit]);
+
+  const changePassword = useCallback(async (lama: string, baru: string): Promise<string | null> => {
+    const u = dbRef.current.profiles.find((p) => p.id === userId);
+    if (!u) return "Sesi tidak valid. Silakan masuk kembali.";
+    if (baru.length < 8 || !/\d/.test(baru) || !/[a-z]/i.test(baru)) return "Kata sandi baru minimal 8 karakter dan memuat huruf serta angka.";
+    if (baru === lama) return "Kata sandi baru harus berbeda dari kata sandi lama.";
+    if (DATA_MODE === "supabase") {
+      const { supabaseBrowser } = await import("../supabase/client");
+      const sb = supabaseBrowser();
+      const { error: e1 } = await sb.auth.signInWithPassword({ email: u.email, password: lama });
+      if (e1) return "Kata sandi lama salah.";
+      const { error } = await sb.auth.updateUser({ password: baru });
+      if (error) return `Gagal mengganti kata sandi: ${error.message}`;
+    } else {
+      if (!(await verifyPassword(u.email, lama))) return "Kata sandi lama salah.";
+      await setPassword(u.email, baru);
+    }
+    const repo = new Repo(dbRef.current, u, { commit, ...(remote.current ?? {}) });
+    repo.audit("update", "auth", u.id, "Mengganti kata sandi sendiri");
+    repo.done();
+    return null;
+  }, [userId, commit]);
+
   const resetDemo = useCallback(() => {
     clearLocalDB();
     saveSession(null);
@@ -175,7 +208,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return () => { evs.forEach((e) => window.removeEventListener(e, onAct)); clearInterval(iv); };
   }, [userId, school.pengaturan?.session_timeout_menit, logout]);
 
-  const value: Ctx = { ready, mode: DATA_MODE, db, user, school, run, login, logout, resetDemo, toast, toasts, dismiss, logoutReason };
+  const value: Ctx = { ready, mode: DATA_MODE, db, user, school, run, login, logout, resetDemo, reload, changePassword, toast, toasts, dismiss, logoutReason };
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;
 }
 
