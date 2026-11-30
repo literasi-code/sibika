@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import { buildSeed } from "../lib/data/seed";
 import { AccessError, Repo } from "../lib/data/repo";
 import type { DB } from "../lib/data/types";
-import { cariSiswa, isRekapSekolah, kelasDariNamaBerkas, parseRekapSiswa, type Cell } from "../lib/import/rekap-siswa";
+import { cariSiswa, isRekapSekolah, jenjangDari, kelasDariNamaBerkas, rapikanNamaSekolah, parseRekapSiswa, type Cell } from "../lib/import/rekap-siswa";
 
 // Lembar rekap kelas FIKTIF dengan tata letak seperti berkas rekap sekolah.
 const rekap = (kelas = "7.2"): Cell[][] => [
@@ -25,6 +25,7 @@ describe("pembaca berkas rekap kelas", () => {
   it("mengambil nama, L/P, dan kelas saja", () => {
     const r = parseRekapSiswa(rekap(), "x.xlsx");
     expect(r.kelas).toBe("7.2");
+    expect(r.sekolah).toBe("SMP NEGERI CONTOH (FIKTIF)");
     expect(r.siswa).toEqual([
       { baris: 7, nama: "Budi Contoh", jk: "L" },
       { baris: 8, nama: "Sari Fiktif", jk: "P" },
@@ -49,6 +50,14 @@ describe("pembaca berkas rekap kelas", () => {
     expect(kelasDariNamaBerkas("rekap_nilai_kls_8.3__2026.xlsx")).toBe("8.3");
     const rows = rekap(); rows[2] = [null, "Mapel :"];
     expect(parseRekapSiswa(rows, "rekap kls 8.1 2026.xlsx").kelas).toBe("8.1");
+  });
+});
+
+describe("nama sekolah dari berkas", () => {
+  it("dirapikan dan jenjang dikenali", () => {
+    expect(rapikanNamaSekolah("SMP NEGERI 9 KOTA CONTOH")).toBe("SMP Negeri 9 Kota Contoh");
+    expect(rapikanNamaSekolah("SMA Harapan")).toBe("SMA Harapan");
+    expect(jenjangDari("SMP Negeri 9 Kota Contoh")).toBe("SMP");
   });
 });
 

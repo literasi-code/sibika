@@ -14,7 +14,7 @@ import type { Student } from "../data/types";
 export type Cell = string | number | boolean | Date | null | undefined;
 
 export interface SiswaRekap { baris: number; nama: string; jk: "L" | "P" | null }
-export interface RekapSiswa { kelas: string; siswa: SiswaRekap[]; peringatan: string[] }
+export interface RekapSiswa { sekolah: string; kelas: string; siswa: SiswaRekap[]; peringatan: string[] }
 
 const txt = (v: Cell) => (v === null || v === undefined ? "" : String(v)).replace(/\s+/g, " ").trim();
 const isNo = (v: Cell) => typeof v === "number" || /^\d+\.?$/.test(txt(v));
@@ -37,10 +37,12 @@ export function parseRekapSiswa(rows: Cell[][], namaBerkas = ""): RekapSiswa {
   const peringatan: string[] = [];
   const hdr = headerRow(rows);
   if (hdr < 0) throw new Error("Kolom \"NAMA SISWA\" tidak ditemukan.");
-  let kelas = "";
+  let kelas = "", sekolah = "";
   for (const r of rows.slice(0, hdr)) for (const c of r ?? []) {
-    const m = txt(c).match(/kelas\s*:\s*(.+)$/i);
+    const t = txt(c);
+    const m = t.match(/kelas\s*:\s*(.+)$/i);
     if (m && !kelas) kelas = m[1]!.trim().replace(/\.$/, "");
+    if (!sekolah && /^(SD|SMP|SMA|SMK|MI|MTs|MA|SLB)\b/i.test(t)) sekolah = t;
   }
   kelas ||= kelasDariNamaBerkas(namaBerkas);
   if (!kelas) peringatan.push("Kelas tidak terbaca; isi kelas secara manual.");
@@ -67,7 +69,7 @@ export function parseRekapSiswa(rows: Cell[][], namaBerkas = ""): RekapSiswa {
   if (!siswa.length) peringatan.push("Tidak ada baris siswa yang terbaca.");
   const tanpaJk = siswa.filter((s) => !s.jk).length;
   if (tanpaJk) peringatan.push(`${tanpaJk} siswa tanpa keterangan L/P (diisi L, periksa kembali).`);
-  return { kelas, siswa, peringatan };
+  return { sekolah, kelas, siswa, peringatan };
 }
 
 export const normNama = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
@@ -79,4 +81,14 @@ export function cariSiswa(students: Student[], nama: string, kelas: string): Stu
   const n = normNama(nama), k = kelas.trim().toLowerCase();
   const hit = students.filter((s) => normNama(s.nama) === n && s.kelas.trim().toLowerCase() === k);
   return hit.length === 1 ? hit[0]! : null;
+}
+
+/** Jenjang dari nama sekolah, mis. "SMP Negeri 3 ..." → "SMP". */
+export const jenjangDari = (sekolah: string) => sekolah.match(/^(SD|SMP|SMA|SMK|MI|MTs|MA|SLB)\b/i)?.[1]?.toUpperCase().replace("MTS", "MTs") ?? "";
+
+/** "SMP NEGERI 3 SANGA DESA" → "SMP Negeri 3 Sanga Desa" (singkatan jenjang tetap kapital). */
+export function rapikanNamaSekolah(s: string): string {
+  if (s !== s.toUpperCase()) return s.trim();
+  return s.trim().toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
+    .replace(/^(Sd|Smp|Sma|Smk|Mi|Mts|Ma|Slb)\b/, (m) => (m === "Mts" ? "MTs" : m.toUpperCase()));
 }

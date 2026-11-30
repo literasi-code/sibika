@@ -8,12 +8,12 @@ import type { Student } from "@/lib/data/types";
 import { PageHeader, Empty, Forbidden } from "@/components/ui/misc";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select, Textarea } from "@/components/ui/form";
+import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/form";
 import { Table, THead, TBody, TR, TH, TD } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { useConfirm } from "@/components/ui/confirm";
 import { exportRowsXlsx } from "@/lib/export/exporters";
-import { cariSiswa, isRekapSekolah, nisSementara, parseRekapSiswa, type Cell, type SiswaRekap } from "@/lib/import/rekap-siswa";
+import { cariSiswa, isRekapSekolah, jenjangDari, nisSementara, parseRekapSiswa, rapikanNamaSekolah, type Cell, type SiswaRekap } from "@/lib/import/rekap-siswa";
 import { Badge } from "@/components/ui/badge";
 
 const COLS = ["NIS", "NISN", "Nama", "Kelas", "Jenis Kelamin", "Tahun Ajaran", "Wali Kelas", "Tanggal Lahir", "Cita-cita", "Minat"];
@@ -114,10 +114,11 @@ function StudentForm({ initial, onClose }: { initial: Partial<Student>; onClose:
   );
 }
 
-interface RekapDraft { berkas: string; kelas: string; siswa: SiswaRekap[]; peringatan: string[]; error?: string }
+interface RekapDraft { berkas: string; sekolah?: string; kelas: string; siswa: SiswaRekap[]; peringatan: string[]; error?: string }
 
 function ImportDialog({ onClose }: { onClose: () => void }) {
-  const { run, school, db, mode } = useData();
+  const { run, school, db, mode, user } = useData();
+  const [gantiSekolah, setGantiSekolah] = React.useState(true);
   const [rows, setRows] = React.useState<Partial<Student>[]>([]);
   const [rekap, setRekap] = React.useState<RekapDraft[]>([]);
   const [result, setResult] = React.useState<{ ok: number; skip?: number; errors: string[] } | null>(null);
@@ -152,12 +153,15 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
     setRows(tpl); setRekap(rk); setResult(null);
   };
   const rekapOk = rekap.filter((r) => !r.error && r.siswa.length);
+  const sekolahBerkas = rapikanNamaSekolah(rekapOk.find((r) => r.sekolah)?.sekolah ?? "");
+  const tawarSekolah = !!sekolahBerkas && sekolahBerkas.toLowerCase() !== school.nama.toLowerCase() && can(user, "settings.school");
   const total = rows.length + rekapOk.reduce((a, r) => a + r.siswa.length, 0);
   const siap = total > 0 && rekapOk.every((r) => r.kelas.trim());
   const doImport = () => {
     const out = run((repo) => {
       const a = rows.length ? repo.importStudents(rows) : { ok: 0, errors: [] as string[] };
       const b = rekapOk.length ? repo.importRekapSiswa(rekapOk) : { baru: 0, sudahAda: 0, errors: [] as string[] };
+      if (tawarSekolah && gantiSekolah) repo.saveSchool({ ...repo.school, nama: sekolahBerkas, jenjang: jenjangDari(sekolahBerkas) || repo.school.jenjang });
       return { ok: a.ok + b.baru, skip: b.sudahAda, errors: [...a.errors, ...b.errors] };
     });
     if (out) setResult(out);
@@ -180,6 +184,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
           )}
           {rekap.length > 0 && !result && (
             <div className="max-h-[50vh] space-y-2 overflow-y-auto pr-1">
+              {tawarSekolah && <div className="rounded-md border bg-secondary/40 p-2 text-sm"><Checkbox checked={gantiSekolah} onChange={setGantiSekolah} label={<>Jadikan <b>{sekolahBerkas}</b> sebagai nama sekolah (sekarang: {school.nama || "-"}). Bisa diubah lagi di Pengaturan.</>} /></div>}
               <p className="text-sm">Berkas rekap kelas: {rekapOk.length} berkas, {rekapOk.reduce((a, r) => a + r.siswa.length, 0)} siswa.</p>
               {rekap.map((r, i) => r.error ? (
                 <div key={r.berkas + i} className="rounded-md border border-destructive/40 p-2 text-sm"><b>{r.berkas}</b>: <span className="text-destructive">{r.error}</span></div>
