@@ -10,7 +10,8 @@ import { generateProgram, type ProgramParams } from "../engine/program";
 import { generateReport, type ReportParams } from "../engine/report";
 import { JENIS_PROGRAM, JENIS_RPL } from "../constants";
 import { nowIso, todayStr, uid } from "../utils";
-import { cariSiswa, NIS_SEMENTARA, type SiswaRekap } from "../import/rekap-siswa";
+import { cariSiswa, normNama, NIS_SEMENTARA, type SiswaRekap } from "../import/rekap-siswa";
+import { emailSementara, type GuruRow } from "../import/guru";
 
 /** Penerima perubahan: state React (mode demo) dan/atau basis data jarak jauh (Supabase). */
 export interface Sink {
@@ -622,6 +623,52 @@ export class Repo {
     this.put("profiles", row);
     this.audit(prev ? "update" : "create", "profiles", row.id, `${prev ? "Mengubah" : "Membuat"} akun ${row.email} (${row.role})`);
     return row;
+  }
+
+  /**
+   * Impor akun guru (kepala sekolah, guru BK, wali kelas, admin) dan profil
+   * sekolah. Akun dicocokkan lewat email atau nama + peran; yang cocok
+   * diperbarui. `buatBaru=false` dipakai mode Supabase, di mana akun baru
+   * dibuat lewat undangan email di server (lihat app/api/admin/users).
+   */
+  importGuru(rows: GuruRow[], sekolah: Partial<School>, opts: { buatBaru: boolean; domainEmail?: string }) {
+    const res = { dibuat: [] as Profile[], diperbarui: 0, dilewati: [] as string[], perluDibuat: [] as GuruRow[], errors: [] as string[], sekolah: false };
+    const logs = this.db.audit_logs;
+    if (rows.length) this.require("users.manage");
+    const used = new Set(this.db.profiles.map((p) => p.email.toLowerCase()));
+    for (const r of rows) {
+      try {
+        if (!r.role) { res.dilewati.push(`${r.nama} (${r.peran || "tanpa peran"})`); continue; }
+        if (r.role === "wali_kelas" && !r.kelas_binaan) throw new ValidationError("wali kelas wajib memiliki kelas binaan.");
+        const prev = (r.email && this.db.profiles.find((p) => p.email.toLowerCase() === r.email))
+          || this.db.profiles.find((p) => p.role === r.role && normNama(p.nama) === normNama(r.nama));
+        const data = { nama: r.nama, role: r.role, nip: r.nip, kelas_binaan: r.role === "wali_kelas" ? r.kelas_binaan : null };
+        if (prev) {
+          this.saveProfile({ ...prev, ...data, aktif: true });
+          res.diperbarui++;
+        } else if (!opts.buatBaru) {
+          if (!r.email) throw new ValidationError("email wajib diisi untuk membuat akun baru.");
+          res.perluDibuat.push(r);
+        } else {
+          const email = r.email || emailSementara(r.nama, used, opts.domainEmail);
+          res.dibuat.push(this.saveProfile({ ...data, email }));
+        }
+        if (r.role === "kepala_sekolah") sekolah = { kepala_sekolah: r.nama, ...(r.nip ? { nip_kepala: r.nip } : {}), ...sekolah };
+        if (r.role === "wali_kelas") {
+          for (const st of this.db.students.filter((x) => x.kelas === r.kelas_binaan && x.wali_kelas !== r.nama)) this.put("students", { ...st, wali_kelas: r.nama });
+        }
+      } catch (e) {
+        res.errors.push(`Baris ${r.baris} (${r.nama}): ${(e as Error).message}`);
+      }
+    }
+    this.set("audit_logs", logs);
+    const ubah = Object.fromEntries(Object.entries(sekolah).filter(([, v]) => v !== undefined && v !== ""));
+    if (Object.keys(ubah).length) {
+      this.saveSchool({ ...this.school, ...ubah });
+      res.sekolah = true;
+    }
+    this.audit("import", "profiles", null, `Impor data guru: ${res.dibuat.length} akun baru, ${res.diperbarui} diperbarui${res.sekolah ? ", profil sekolah diperbarui" : ""}`);
+    return res;
   }
 
   deleteProfile(id: string) {
