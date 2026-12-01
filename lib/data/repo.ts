@@ -647,8 +647,10 @@ export class Repo {
           this.saveProfile({ ...prev, ...data, aktif: true });
           res.diperbarui++;
         } else if (!opts.buatBaru) {
-          if (!r.email) throw new ValidationError("email wajib diisi untuk membuat akun baru.");
-          res.perluDibuat.push(r);
+          const email = r.email || (opts.domainEmail ? emailSementara(r.nama, used, opts.domainEmail) : "");
+          if (!email) throw new ValidationError("email wajib diisi untuk membuat akun baru.");
+          used.add(email);
+          res.perluDibuat.push({ ...r, email });
         } else {
           const email = r.email || emailSementara(r.nama, used, opts.domainEmail);
           res.dibuat.push(this.saveProfile({ ...data, email }));

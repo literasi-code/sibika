@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell, ChevronsLeft, ChevronsRight, LogOut, Menu, Moon, Search, Sparkles, Sun, X, UserCircle2, Loader2 } from "lucide-react";
+import { Bell, ChevronsLeft, ChevronsRight, LogOut, Menu, Moon, Search, Sparkles, Sun, X, UserCircle2, Loader2, KeyRound } from "lucide-react";
 import { useData, useScoped } from "@/lib/data/store";
 import { canNav } from "@/lib/auth/permissions";
 import { NAV } from "./nav";
@@ -15,6 +15,7 @@ import { buildNotifications } from "@/lib/notifications";
 import { Button } from "../ui/button";
 import { AIAssistant } from "../ai-assistant";
 import { Forbidden } from "../ui/misc";
+import { ChangePasswordDialog } from "../change-password";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { ready, user, logout, school, mode } = useData();
@@ -23,6 +24,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [aiOpen, setAiOpen] = React.useState(false);
+  const [pwOpen, setPwOpen] = React.useState(false);
 
   React.useEffect(() => {
     try { setCollapsed(localStorage.getItem("sibika-sidebar") === "1"); } catch {}
@@ -110,12 +112,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <DropdownLabel>{user.email}</DropdownLabel>
                 <DropdownLabel className="font-normal">{school.nama}</DropdownLabel>
                 <DropdownSeparator />
-                <DropdownItem onSelect={() => router.push("/pengaturan")}><UserCircle2 /> Pengaturan</DropdownItem>
+                {canNav(user, "pengaturan") && <DropdownItem onSelect={() => router.push("/pengaturan")}><UserCircle2 /> Pengaturan</DropdownItem>}
+                <DropdownItem onSelect={() => setPwOpen(true)}><KeyRound /> Ganti kata sandi</DropdownItem>
                 <DropdownItem onSelect={() => logout()} className="text-destructive"><LogOut /> Keluar</DropdownItem>
               </DropdownContent>
             </Dropdown>
           </div>
         </header>
+        {pwOpen && <ChangePasswordDialog onClose={() => setPwOpen(false)} />}
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-7xl p-3 sm:p-5 lg:p-6">{allowed ? children : <Forbidden />}</div>
         </main>

@@ -71,6 +71,15 @@ describe("impor data guru", () => {
     expect(res.perluDibuat.map((x) => x.email)).toEqual(["rina@contoh.test"]);
     expect(res.errors).toHaveLength(2);
   });
+  it("mode Supabase: baris tanpa email mendapat email sekolah otomatis untuk dibuat di server", () => {
+    const t = setup();
+    const res = t.as("admin@sibika.test").importGuru(parseGuru(guru), {}, { buatBaru: false, domainEmail: "smp.contoh.test" });
+    expect(res.errors).toHaveLength(0);
+    expect(res.dibuat).toHaveLength(0);
+    expect(res.perluDibuat).toHaveLength(3);
+    expect(res.perluDibuat.every((x) => x.email.endsWith("@smp.contoh.test"))).toBe(true);
+    expect(new Set(res.perluDibuat.map((x) => x.email)).size).toBe(3);
+  });
   it("guru BK tidak dapat membuat akun", () => {
     const t = setup();
     expect(() => t.as("guru.bk@sibika.test").importGuru(parseGuru(guru), {}, { buatBaru: true })).toThrow(AccessError);

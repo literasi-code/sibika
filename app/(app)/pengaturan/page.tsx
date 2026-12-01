@@ -96,9 +96,31 @@ function RetentionCard({ s, setP, save }: { s: School; setP: (k: keyof School["p
   );
 }
 
+type Kredensial = { nama: string; email: string; password: string };
+
+/** Menampilkan kata sandi sementara akun baru sekali saja, beserta unduhan Excel untuk dibagikan. */
+function KredensialDialog({ list, catatan, onClose }: { list: Kredensial[]; catatan?: string[]; onClose: () => void }) {
+  const unduh = async () => {
+    const XLSX = await import("xlsx");
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["Nama", "Email (untuk masuk)", "Kata sandi sementara"], ...list.map((k) => [k.nama, k.email, k.password])]), "Akun");
+    XLSX.writeFile(wb, `akun-sibika-${todayStr()}.xlsx`);
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}><DialogContent wide title="Kata sandi sementara" description="Catat atau unduh sekarang: kata sandi ini hanya ditampilkan sekali. Serahkan langsung ke pemilik akun dan minta mereka menggantinya lewat menu nama (pojok kanan atas) → Ganti kata sandi.">
+      {catatan && <ul className="mb-3 list-disc space-y-1 rounded-md border p-3 pl-6 text-sm">{catatan.map((h) => <li key={h}>{h}</li>)}</ul>}
+      <div className="max-h-[50vh] overflow-y-auto"><Table><THead><TR><TH>Nama</TH><TH>Email (untuk masuk)</TH><TH>Kata sandi sementara</TH></TR></THead><TBody>{list.map((k) => (
+        <TR key={k.email}><TD className="font-medium">{k.nama}</TD><TD className="text-xs">{k.email}</TD><TD className="font-mono text-sm">{k.password}</TD></TR>))}</TBody></Table></div>
+      <p className="mt-2 text-xs text-muted-foreground">Berkas unduhan berisi kata sandi. Hapus berkas setelah dibagikan dan jangan dikirim ke grup.</p>
+      <DialogFooter><Button variant="outline" onClick={unduh}><Download /> Unduh (.xlsx)</Button><Button onClick={onClose}>Selesai</Button></DialogFooter>
+    </DialogContent></Dialog>
+  );
+}
+
 function UsersTab() {
-  const { db, run, mode, toast, user } = useData();
+  const { db, run, mode, toast, user, reload } = useData();
   const confirm = useConfirm();
+  const [kred, setKred] = React.useState<{ list: Kredensial[]; catatan?: string[] } | null>(null);
   const [edit, setEdit] = React.useState<Partial<Profile> | null>(null);
   const [pw, setPw] = React.useState<{ p: Profile; v: string } | null>(null);
   const [importOpen, setImportOpen] = React.useState(false);
@@ -107,10 +129,12 @@ function UsersTab() {
     if (!edit) return;
     if (mode === "supabase" && !edit.id) {
       const res = await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(edit) });
-      const j = await res.json();
+      const j = (await res.json()) as { error?: string; email?: string; password?: string };
       if (!res.ok) return toast(j.error ?? "Gagal membuat akun.", "error");
-      toast("Akun dibuat. Undangan dikirim ke email pengguna. Muat ulang untuk melihatnya.");
-      return setEdit(null);
+      setEdit(null);
+      setKred({ list: [{ nama: edit.nama ?? "", email: j.email!, password: j.password! }] });
+      await reload();
+      return;
     }
     const p = run((r) => r.saveProfile(edit), "Akun disimpan.");
     if (p && !edit.id && mode === "demo") { await setPassword(p.email, "sibika123"); toast("Kata sandi awal: sibika123 (minta pengguna menggantinya).", "info"); }
@@ -118,12 +142,20 @@ function UsersTab() {
   };
   return (
     <Card><CardHeader className="flex-row items-center justify-between"><div><CardTitle className="text-base">Akun pengguna</CardTitle><CardDescription>Administrator mengelola akun dan peran. Akun dinonaktifkan, bukan dihapus, agar audit log tetap utuh.</CardDescription></div><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => setImportOpen(true)}><Upload /> Impor data guru</Button><Button size="sm" onClick={() => setEdit({ role: "guru_bk", aktif: true })}><Plus /> Tambah akun</Button></div></CardHeader>
-      {importOpen && <ImportGuruDialog onClose={() => setImportOpen(false)} />}
+      {importOpen && <ImportGuruDialog onClose={() => setImportOpen(false)} onKredensial={setKred} />}
+      {kred && <KredensialDialog list={kred.list} catatan={kred.catatan} onClose={() => setKred(null)} />}
       <CardContent><Table><THead><TR><TH>Nama</TH><TH>Email</TH><TH>Peran</TH><TH>Status</TH><TH /></TR></THead><TBody>{db.profiles.map((p) => (
         <TR key={p.id}><TD className="font-medium">{p.nama}</TD><TD className="text-xs">{p.email}</TD><TD>{ROLE_LABEL[p.role]}{p.kelas_binaan && ` ${p.kelas_binaan}`}</TD><TD><Badge variant={p.aktif ? "accent" : "muted"}>{p.aktif ? "aktif" : "nonaktif"}</Badge></TD>
           <TD className="text-right"><div className="flex justify-end">
             <Button size="icon" variant="ghost" aria-label="Edit" onClick={() => setEdit(p)}><Pencil /></Button>
-            {mode === "demo" && <Button size="icon" variant="ghost" aria-label="Atur ulang kata sandi" onClick={() => setPw({ p, v: "" })}><KeyRound /></Button>}
+            {mode === "demo" ? <Button size="icon" variant="ghost" aria-label="Atur ulang kata sandi" onClick={() => setPw({ p, v: "" })}><KeyRound /></Button>
+              : p.id !== user?.id && <Button size="icon" variant="ghost" aria-label="Atur ulang kata sandi" onClick={async () => {
+                if (!(await confirm({ title: "Atur ulang kata sandi?", message: `${p.nama} akan mendapat kata sandi sementara baru. Kata sandi lamanya tidak berlaku lagi.`, confirmText: "Atur ulang" }))) return;
+                const res = await fetch("/api/admin/users", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: p.id }) });
+                const j = (await res.json()) as { error?: string; email?: string; password?: string };
+                if (!res.ok) return toast(j.error ?? "Gagal mengatur ulang kata sandi.", "error");
+                setKred({ list: [{ nama: p.nama, email: j.email!, password: j.password! }] });
+              }}><KeyRound /></Button>}
             {p.aktif && p.id !== user?.id && <Button size="icon" variant="ghost" className="text-destructive" aria-label="Nonaktifkan" onClick={async () => (await confirm({ title: "Nonaktifkan akun?", message: `${p.nama} tidak dapat masuk lagi.`, confirmText: "Nonaktifkan" })) && run((r) => r.deleteProfile(p.id), "Akun dinonaktifkan.")}><UserX /></Button>}
             {!p.aktif && <Button size="sm" variant="ghost" onClick={() => run((r) => r.saveProfile({ ...p, aktif: true }), "Akun diaktifkan.")}>Aktifkan</Button>}
           </div></TD></TR>))}</TBody></Table></CardContent>
@@ -184,11 +216,11 @@ function AuditTab() {
   );
 }
 
-function ImportGuruDialog({ onClose }: { onClose: () => void }) {
-  const { run, mode, toast, school, db } = useData();
+function ImportGuruDialog({ onClose, onKredensial }: { onClose: () => void; onKredensial: (k: { list: Kredensial[]; catatan?: string[] }) => void }) {
+  const { run, mode, toast, school, db, reload } = useData();
   const [rows, setRows] = React.useState<GuruRow[]>([]);
   const [sekolah, setSekolah] = React.useState<Partial<School>>({});
-  const [domain, setDomain] = React.useState("sekolah.test");
+  const [domain, setDomain] = React.useState(mode === "demo" ? "sekolah.test" : "");
   const [busy, setBusy] = React.useState(false);
   const [hasil, setHasil] = React.useState<string[] | null>(null);
   const template = async () => {
@@ -221,23 +253,25 @@ function ImportGuruDialog({ onClose }: { onClose: () => void }) {
   const valid = rows.filter((r) => r.role);
   const doImport = async () => {
     setBusy(true);
-    const res = run((r) => r.importGuru(rows, sekolah, { buatBaru: mode === "demo", domainEmail: domain.trim() || "sekolah.test" }));
+    const res = run((r) => r.importGuru(rows, sekolah, { buatBaru: mode === "demo", domainEmail: domain.trim() || (mode === "demo" ? "sekolah.test" : undefined) }));
     if (!res) return setBusy(false);
     const pesan: string[] = [];
     if (mode === "demo") for (const p of res.dibuat) await setPassword(p.email, "sibika123");
-    let diundang = 0;
+    const kred: Kredensial[] = [];
     for (const g of res.perluDibuat) {
       const r = await fetch("/api/admin/users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nama: g.nama, email: g.email, role: g.role, nip: g.nip, kelas_binaan: g.kelas_binaan || null }) });
-      if (r.ok) diundang++; else res.errors.push(`${g.nama}: ${((await r.json()) as { error?: string }).error ?? "gagal membuat akun"}`);
+      const j = (await r.json()) as { error?: string; email?: string; password?: string };
+      if (r.ok) kred.push({ nama: g.nama, email: j.email!, password: j.password! }); else res.errors.push(`${g.nama}: ${j.error ?? "gagal membuat akun"}`);
     }
-    pesan.push(`${res.dibuat.length + diundang} akun baru, ${res.diperbarui} akun diperbarui.`);
+    pesan.push(`${res.dibuat.length + kred.length} akun baru, ${res.diperbarui} akun diperbarui.`);
     if (res.dibuat.length) pesan.push(`Akun baru (kata sandi awal sibika123): ${res.dibuat.map((p) => `${p.nama} → ${p.email}`).join("; ")}`);
-    if (diundang) pesan.push(`${diundang} undangan dikirim ke email guru. Muat ulang halaman untuk melihat akunnya.`);
+    if (kred.length) pesan.push(`${kred.length} akun dibuat dengan kata sandi sementara (lihat tabel).`);
     if (res.sekolah) pesan.push("Profil sekolah diperbarui.");
     if (res.dilewati.length) pesan.push(`Dilewati (peran tidak dikenal SIBIKA): ${res.dilewati.join(", ")}`);
     if (res.errors.length) pesan.push(`Gagal: ${res.errors.join("; ")}`);
-    setHasil(pesan);
     setBusy(false);
+    if (kred.length) { await reload(); onClose(); onKredensial({ list: kred, catatan: pesan }); return; }
+    setHasil(pesan);
   };
   const kelasSiswa = new Set(db.students.map((s) => s.kelas));
   return (
@@ -250,11 +284,11 @@ function ImportGuruDialog({ onClose }: { onClose: () => void }) {
               <input type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} /></label>
           </div>}
           {rows.length > 0 && !hasil && <>
-            {mode === "demo" && rows.some((r) => r.role && !r.email) && <Field label="Domain email sementara" hint="Untuk baris tanpa email, dibuat email nama.depan@domain ini sebagai nama pengguna masuk (mode demo). Ganti dengan email asli sebelum memakai Supabase."><Input value={domain} onChange={(e) => setDomain(e.target.value)} /></Field>}
+            {rows.some((r) => r.role && !r.email) && <Field label="Domain email untuk masuk" hint={mode === "demo" ? "Untuk baris tanpa email, dibuat email nama.depan@domain ini sebagai nama pengguna masuk (mode demo)." : "Untuk baris tanpa email, dibuat nama.depan@domain ini sebagai nama pengguna masuk. Tidak ada email yang dikirim, jadi kotak suratnya tidak perlu ada. Contoh: smpn3sangadesa.sch.id"}><Input value={domain} onChange={(e) => setDomain(e.target.value)} /></Field>}
             <div className="max-h-[45vh] overflow-y-auto"><Table><THead><TR><TH>Nama</TH><TH>Peran</TH><TH>Kelas binaan</TH><TH>NIP</TH><TH>Email</TH></TR></THead><TBody>{rows.map((r) => (
               <TR key={r.baris} className={r.role ? "" : "opacity-50"}><TD className="font-medium">{r.nama}</TD><TD>{r.role ? ROLE_LABEL[r.role] : <span className="text-xs">dilewati ({r.peran || "-"})</span>}</TD>
                 <TD>{r.kelas_binaan}{r.role === "wali_kelas" && r.kelas_binaan && !kelasSiswa.has(r.kelas_binaan) && <Badge variant="warning" className="ml-1">belum ada siswa</Badge>}</TD>
-                <TD className="text-xs">{r.nip || "-"}</TD><TD className="text-xs">{r.email || (r.role ? (mode === "demo" ? "dibuat otomatis" : <span className="text-destructive">wajib</span>) : "")}</TD></TR>))}</TBody></Table></div>
+                <TD className="text-xs">{r.nip || "-"}</TD><TD className="text-xs">{r.email || (r.role ? (domain.trim() ? "dibuat otomatis" : <span className="text-destructive">wajib</span>) : "")}</TD></TR>))}</TBody></Table></div>
             {Object.keys(sekolah).length > 0 && <p className="text-xs text-muted-foreground">Profil sekolah yang akan diperbarui: {Object.entries(sekolah).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join(" · ")}</p>}
           </>}
           {hasil && <ul className="list-disc space-y-1 rounded-md border p-3 pl-6 text-sm">{hasil.map((h) => <li key={h}>{h}</li>)}</ul>}
