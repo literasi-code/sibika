@@ -18,7 +18,7 @@ import { Forbidden } from "../ui/misc";
 import { ChangePasswordDialog } from "../change-password";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { ready, user, logout, school, mode } = useData();
+  const { ready, user, logout, school, mode, loadError } = useData();
   const router = useRouter();
   const pathname = usePathname();
   const [collapsed, setCollapsed] = React.useState(false);
@@ -29,7 +29,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     try { setCollapsed(localStorage.getItem("sibika-sidebar") === "1"); } catch {}
   }, []);
-  React.useEffect(() => { if (ready && !user) router.replace("/login"); }, [ready, user, router]);
+  React.useEffect(() => { if (ready && !user && !loadError) router.replace("/login"); }, [ready, user, loadError, router]);
   React.useEffect(() => setMobileOpen(false), [pathname]);
   // Penjaga rute: halaman di luar kewenangan peran tidak dirender.
   const navItem = NAV.find((n) => pathname === n.href || pathname.startsWith(n.href + "/"));
@@ -39,6 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (ready && user && !allowed && pathname === "/dashboard" && home) router.replace(home);
   }, [ready, user, allowed, pathname, home, router]);
 
+  if (ready && !user && loadError) return <LoadErrorScreen message={loadError} />;
   if (!ready || !user) {
     return <div className="flex h-screen items-center justify-center text-muted-foreground"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Memuat SIBIKA…</div>;
   }
@@ -219,6 +220,23 @@ function GlobalSearch() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Ditampilkan bila data awal gagal dimuat, agar pengguna tidak melihat putaran tanpa akhir. */
+export function LoadErrorScreen({ message }: { message: string }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center p-4">
+      <div className="w-full max-w-lg rounded-lg border bg-card p-6 shadow-sm">
+        <h1 className="text-lg font-semibold">SIBIKA belum dapat terhubung ke basis data</h1>
+        <p className="mt-2 text-sm text-destructive" role="alert">{message}</p>
+        <p className="mt-3 text-sm text-muted-foreground">Buka <a className="underline" href="/api/cek">halaman cek koneksi</a> untuk melihat pengaturan mana yang bermasalah, lalu kirim tangkapan layarnya ke pengelola aplikasi.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button onClick={() => location.reload()}>Coba lagi</Button>
+          <Button variant="outline" onClick={() => { location.href = "/login"; }}>Ke halaman masuk</Button>
+        </div>
+      </div>
     </div>
   );
 }
