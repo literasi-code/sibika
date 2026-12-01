@@ -28,9 +28,25 @@ interface Ctx {
   toasts: Toast[];
   dismiss: (id: number) => void;
   logoutReason: string | null;
+  /** Mode Supabase: pesan bila data awal gagal dimuat (koneksi, kunci, atau izin). */
+  loadError: string | null;
 }
 
 const DataCtx = createContext<Ctx | null>(null);
+
+/** Hentikan penantian bila server tidak menjawab, agar layar tidak berputar selamanya. */
+function withTimeout<T>(p: PromiseLike<T>, langkah: string, ms = 25_000): Promise<T> {
+  return Promise.race([
+    Promise.resolve(p),
+    new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`Server Supabase tidak menjawab saat ${langkah} (lebih dari ${ms / 1000} detik).`)), ms)),
+  ]);
+}
+
+function pesanGalat(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return "Tidak dapat menghubungi server Supabase. Periksa koneksi internet dan alamat NEXT_PUBLIC_SUPABASE_URL di Vercel.";
+  return m;
+}
 
 const EMPTY: DB = {
   schools: [], profiles: [], students: [], cases: [], case_notes: [], needs_assessments: [], service_recommendations: [],
@@ -44,6 +60,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [logoutReason, setLogoutReason] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const dbRef = useRef(db);
   dbRef.current = db;
   const remote = useRef<Omit<Sink, "commit"> | null>(null);
@@ -59,15 +76,28 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       if (DATA_MODE === "supabase") {
-        const { supabaseBrowser } = await import("../supabase/client");
-        const { loadRemoteDB, remoteSink } = await import("../supabase/adapter");
-        const sb = supabaseBrowser();
-        remote.current = remoteSink(sb, (m) => toast(m, "error"));
-        const { data } = await sb.auth.getUser();
-        if (data.user) {
-          setDb(await loadRemoteDB(sb));
-          setUserId(data.user.id);
-          saveSession({ userId: data.user.id, lastActive: Date.now() });
+        try {
+          const { supabaseBrowser } = await import("../supabase/client");
+          const { loadRemoteDB, remoteSink } = await import("../supabase/adapter");
+          const sb = supabaseBrowser();
+          remote.current = remoteSink(sb, (m) => toast(m, "error"));
+          const t0 = performance.now();
+          const { data } = await withTimeout(sb.auth.getSession(), "memeriksa sesi login");
+          if (data.session?.user) {
+            const fresh = await withTimeout(loadRemoteDB(sb), "memuat data");
+            console.info(`[SIBIKA] data dimuat dalam ${Math.round(performance.now() - t0)} ms`);
+            if (!fresh.profiles.some((p) => p.id === data.session!.user.id)) {
+              await sb.auth.signOut();
+              setLogoutReason("Akun ini belum memiliki profil SIBIKA. Hubungi administrator.");
+            } else {
+              setDb(fresh);
+              setUserId(data.session.user.id);
+              saveSession({ userId: data.session.user.id, lastActive: Date.now() });
+            }
+          }
+        } catch (e) {
+          console.error("[SIBIKA] gagal memuat", e);
+          setLoadError(pesanGalat(e));
         }
         setReady(true);
         return;
@@ -132,14 +162,23 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     if (!email || !password) return "Email dan kata sandi wajib diisi.";
     let id: string | null = null;
     if (DATA_MODE === "supabase") {
-      const { supabaseBrowser } = await import("../supabase/client");
-      const { loadRemoteDB } = await import("../supabase/adapter");
-      const sb = supabaseBrowser();
-      const { data, error } = await sb.auth.signInWithPassword({ email, password });
-      if (error || !data.user) return "Email atau kata sandi salah.";
-      const fresh = await loadRemoteDB(sb);
-      commit(fresh);
-      id = data.user.id;
+      try {
+        const { supabaseBrowser } = await import("../supabase/client");
+        const { loadRemoteDB } = await import("../supabase/adapter");
+        const sb = supabaseBrowser();
+        const { data, error } = await withTimeout(sb.auth.signInWithPassword({ email, password }), "masuk");
+        if (error || !data.user) {
+          console.warn("[SIBIKA] login gagal:", error?.status, error?.message);
+          return error && error.status !== 400 ? `Gagal masuk: ${error.message} (kode ${error.status ?? "-"}).` : "Email atau kata sandi salah.";
+        }
+        const fresh = await withTimeout(loadRemoteDB(sb), "memuat data");
+        commit(fresh);
+        setLoadError(null);
+        id = data.user.id;
+      } catch (e) {
+        console.error("[SIBIKA] login gagal", e);
+        return pesanGalat(e);
+      }
     } else {
       // jeda kecil untuk memperlambat percobaan tebak sandi
       await new Promise((r) => setTimeout(r, 400));
@@ -208,7 +247,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return () => { evs.forEach((e) => window.removeEventListener(e, onAct)); clearInterval(iv); };
   }, [userId, school.pengaturan?.session_timeout_menit, logout]);
 
-  const value: Ctx = { ready, mode: DATA_MODE, db, user, school, run, login, logout, resetDemo, reload, changePassword, toast, toasts, dismiss, logoutReason };
+  const value: Ctx = { ready, mode: DATA_MODE, db, user, school, run, login, logout, resetDemo, reload, changePassword, toast, toasts, dismiss, logoutReason, loadError };
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;
 }
 

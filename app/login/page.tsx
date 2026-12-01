@@ -10,7 +10,7 @@ import { APP_FULL, APP_NAME, ROLE_LABEL, TAGLINE } from "@/lib/constants";
 import { DEMO_PASSWORD } from "@/lib/data/seed";
 
 export default function LoginPage() {
-  const { login, user, ready, mode, db, logoutReason, resetDemo } = useData();
+  const { login, user, ready, mode, db, logoutReason, resetDemo, loadError } = useData();
   const router = useRouter();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -51,6 +51,7 @@ export default function LoginPage() {
           <h2 className="text-2xl font-bold">Masuk</h2>
           <p className="mt-1 text-sm text-muted-foreground">Gunakan akun yang diberikan administrator sekolah.</p>
           {logoutReason && <p className="mt-4 rounded-md bg-amber-100 p-3 text-sm text-amber-900 dark:bg-amber-900/30 dark:text-amber-100">{logoutReason}</p>}
+          {loadError && <p className="mt-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">{loadError} <a className="underline" href="/api/cek">Cek koneksi</a></p>}
           <form onSubmit={submit} className="mt-6 space-y-4">
             <Field label="Email"><Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
             <Field label="Kata sandi"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>

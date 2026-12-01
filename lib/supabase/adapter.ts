@@ -17,6 +17,7 @@ const READ_FROM: Partial<Record<TableName, string>> = {
 /** Muat seluruh tabel; RLS di server menentukan baris yang dikembalikan. */
 export async function loadRemoteDB(sb: SupabaseClient): Promise<DB> {
   const out = {} as DB;
+  const gagal: string[] = [];
   await Promise.all(
     TABLES.map(async (t) => {
       const src = READ_FROM[t] ?? t;
@@ -30,7 +31,10 @@ export async function loadRemoteDB(sb: SupabaseClient): Promise<DB> {
         const PAGE = 1000;
         for (let from = 0; from < 50_000; from += PAGE) {
           const { data, error } = await sb.from(src).select("*").order("id").range(from, from + PAGE - 1);
-          if (error) { if (error.code !== "42501") console.warn(`Gagal memuat ${t}:`, error.message); break; }
+          if (error) {
+            if (error.code !== "42501") { console.warn(`Gagal memuat ${t}:`, error.code, error.message); gagal.push(`${t}: ${error.message}`); }
+            break;
+          }
           rows = rows.concat(data ?? []);
           if (!data || data.length < PAGE) break;
         }
@@ -38,6 +42,9 @@ export async function loadRemoteDB(sb: SupabaseClient): Promise<DB> {
       (out as unknown as Record<string, unknown[]>)[t] = rows;
     }),
   );
+  // Tanpa sekolah dan profil aplikasi tidak dapat berjalan: laporkan, jangan diam-diam kosong.
+  const inti = gagal.filter((g) => g.startsWith("schools:") || g.startsWith("profiles:"));
+  if (inti.length) throw new Error(`Gagal membaca data dari Supabase. ${inti.join("; ")}`);
   // Admin dan kepala sekolah tidak memiliki akses baris kasus (RLS). Untuk
   // statistik dashboard/laporan agregat, muat view cases_agregat yang hanya
   // berisi kolom non-identitas; student_id diganti pseudonim (hash).
